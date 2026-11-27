@@ -1,0 +1,35 @@
+server:
+  port: 9001
+
+spring:
+  application:
+    name: order-service
+  mvc:
+    problemdetails:
+      enabled: true        # error responses as RFC 9457 JSON, with a readable "detail"
+  rabbitmq:
+    # localhost works when you run the jar on your machine. docker-compose.yml sets SPRING_RABBITMQ_HOST=rabbitmq.
+    host: localhost
+    port: 5672
+    username: guest        # RabbitMQ's local-dev default. Never use guest/guest outside your laptop.
+    password: guest
+    listener:
+      simple:
+        # A message that still fails after the retries is rejected WITHOUT requeue,
+        # so RabbitMQ moves it to the queue's dead-letter queue instead of redelivering it forever.
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-retries: 2       # 1 attempt + 2 retries = 3 attempts
+          initial-interval: 1s # wait 1 s, then 2 s
+          multiplier: 2
+          max-interval: 10s
+
+management:
+  endpoint:
+    health:
+      show-details: always   # /actuator/health also shows whether RabbitMQ is reachable
+
+logging:
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level %-20logger{0} %msg%n"
