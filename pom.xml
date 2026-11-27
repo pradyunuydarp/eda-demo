@@ -17,14 +17,16 @@
     <version>0.1.0-SNAPSHOT</version>
     <packaging>pom</packaging>
     <name>Canteen EDA (RabbitMQ) - parent</name>
-    <description>Event-driven campus canteen: four services talking only through RabbitMQ.</description>
+    <description>Event-driven campus canteen: services talking only through RabbitMQ, in two topologies (broker and mediator).</description>
 
-    <!-- Each module is an independent Spring Boot service. They share NO code on purpose. -->
+    <!-- Each module is an independent Spring Boot service. They share NO code on purpose.
+         order-mediator is the event mediator of the mediator topology (README, section 3.1). -->
     <modules>
         <module>order-service</module>
         <module>payment-service</module>
         <module>kitchen-service</module>
         <module>notification-service</module>
+        <module>order-mediator</module>
     </modules>
 
     <properties>
