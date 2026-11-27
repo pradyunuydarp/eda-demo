@@ -26,6 +26,10 @@ class OrderEventListener {
         this.orders = orders;
     }
 
+    /**
+     * SEA action (broker topology): invoked by event PAYMENT_APPROVED ({@code payment.approved}).
+     * Moves the order to PAID. Fires no event; never calls another action.
+     */
     @RabbitListener(queues = MessagingConfig.PAYMENT_APPROVED_QUEUE)
     void onPaymentApproved(PaymentApproved event) {
         requireEnvelope(event.eventId(), event.orderId(), event);
@@ -33,6 +37,10 @@ class OrderEventListener {
                 event.occurredAt(), "payment of " + event.amount() + " approved");
     }
 
+    /**
+     * SEA action (broker topology): invoked by event PAYMENT_DECLINED ({@code payment.declined}).
+     * Moves the order to DECLINED. Fires no event; never calls another action.
+     */
     @RabbitListener(queues = MessagingConfig.PAYMENT_DECLINED_QUEUE)
     void onPaymentDeclined(PaymentDeclined event) {
         requireEnvelope(event.eventId(), event.orderId(), event);
@@ -40,6 +48,10 @@ class OrderEventListener {
                 event.occurredAt(), "payment declined: " + event.reason());
     }
 
+    /**
+     * SEA action (broker topology): invoked by event ORDER_READY ({@code kitchen.order-ready}).
+     * Moves the order to READY. Fires no event; never calls another action.
+     */
     @RabbitListener(queues = MessagingConfig.ORDER_READY_QUEUE)
     void onOrderReady(OrderReady event) {
         requireEnvelope(event.eventId(), event.orderId(), event);

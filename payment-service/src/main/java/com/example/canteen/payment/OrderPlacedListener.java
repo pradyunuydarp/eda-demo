@@ -19,6 +19,11 @@ class OrderPlacedListener {
         this.payments = payments;
     }
 
+    /**
+     * SEA action (broker topology): invoked by event ORDER_PLACED ({@code order.placed}). Fires
+     * PAYMENT_APPROVED or PAYMENT_DECLINED (business logic in {@link PaymentService#handle}).
+     * Never calls another action: it does not tell the kitchen to cook; the kitchen listens.
+     */
     @RabbitListener(queues = MessagingConfig.ORDER_PLACED_QUEUE)
     void onOrderPlaced(OrderPlaced event) {
         if (isBlank(event.eventId()) || isBlank(event.orderId()) || event.total() == null) {

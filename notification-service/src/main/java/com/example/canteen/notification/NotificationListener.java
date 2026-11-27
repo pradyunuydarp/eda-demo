@@ -28,6 +28,11 @@ class NotificationListener {
         this.feed = feed;
     }
 
+    /**
+     * SEA action (broker topology): invoked by every event on canteen.events ({@code #}). Changes no order
+     * and fires no event; never calls another action. In the mediator topology nothing reaches it: the
+     * processors reply to the mediator, not to canteen.events.
+     */
     @RabbitListener(queues = MessagingConfig.ALL_EVENTS_QUEUE)
     void onEvent(CanteenEvent event, @Header(AmqpHeaders.RECEIVED_ROUTING_KEY) String routingKey) {
         if (event.eventId() == null || event.eventType() == null || event.orderId() == null) {

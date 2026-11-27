@@ -50,6 +50,11 @@ class Kitchen {
         this.instance = hostname();
     }
 
+    /**
+     * SEA action (broker topology): invoked by event PAYMENT_APPROVED ({@code payment.approved}). Fires
+     * ORDER_READY ({@code kitchen.order-ready}) on canteen.events. Never calls another action: it does not
+     * tell order-service anything directly; order-service listens for ORDER_READY.
+     */
     @RabbitListener(queues = MessagingConfig.PAYMENT_APPROVED_QUEUE)
     void onPaymentApproved(PaymentApproved event) {
         if (event.eventId() == null || event.orderId() == null) {
