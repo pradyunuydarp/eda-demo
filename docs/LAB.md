@@ -1,7 +1,9 @@
 # Lab: building with events
 
-In this lab you add an event, add a whole new service that reacts to it, watch the messages in
-RabbitMQ, and then break things on purpose. It takes about 90 minutes.
+In this lab you start with one queue and one handler, add an event, add a whole new service that
+reacts to it, watch the messages in RabbitMQ, break things on purpose, and then run the same order
+through an event mediator. It takes about two hours. The steps follow the EDA lecture: step W is its
+first example (queue model), steps 1 to 4 are the broker topology, step 5 is the mediator topology.
 
 **Before class** (it downloads dependencies, so do it on a good network):
 
@@ -23,7 +25,7 @@ docker compose up -d --build --wait
 docker compose ps
 ```
 
-**You should see** five containers, all `healthy`.
+**You should see** six containers, all `healthy`: RabbitMQ, four services and `order-mediator`.
 
 Open <http://localhost:15672> (guest / guest) and go to **Queues**. Then place an order:
 
@@ -40,10 +42,113 @@ curl localhost:9001/orders/<id>
 
 The status goes `PENDING`, `PAID`, `READY`. Now answer these from the UI:
 
-1. How many queues are there, not counting the `.dlq` ones? (6)
+1. How many queues are bound to `canteen.events`? (6: Exchanges -> `canteen.events` -> Bindings)
 2. Which queues got a copy of the OrderPlaced event? (Exchanges -> `canteen.events` -> Bindings:
    `payment-service.order-placed` and `notification-service.all-events`)
 3. Why is there no queue for order-service's own OrderPlaced? (It publishes it; it does not consume it.)
+4. There is a second exchange, `canteen.mediator`, with six more queues. They belong to the mediator
+   topology. Leave them alone until step 5.
+
+---
+
+## Step W: Warm-up: one queue, one handler (15 min)
+
+The EDA lecture starts with an Internet-banking example: a user asks for an annual statement by e-mail.
+The work is slow (read the request, run a query, make a PDF, send the e-mail), so the request becomes an
+event in a queue, `annual-statement`, and one handler, `sendStatement()`, does the work later. The user
+does not wait. Build exactly that. It lives in notification-service, because sending things to people is
+its job.
+
+**W1.** Create `notification-service/src/main/java/com/example/canteen/notification/StatementRequest.java`:
+
+```java
+package com.example.canteen.notification;
+
+/** "Please e-mail me my statement for this year." */
+public record StatementRequest(String requestId, String customerName, int year) {
+}
+```
+
+**W2.** In notification-service's `MessagingConfig.java`, just above `topology()`, add the queue:
+
+```java
+static final String STATEMENT_QUEUE = "annual-statement";
+
+@Bean
+Queue annualStatementQueue() {
+    return QueueBuilder.durable(STATEMENT_QUEUE).build();
+}
+```
+
+No exchange and no binding: RabbitMQ's **default exchange** delivers a message to the queue whose name
+equals the routing key. This is the lecture's queue model at its simplest.
+
+**W3.** Create `StatementHandler.java` in the same folder. This is the handler (the lecture's
+*queueProcessor*):
+
+```java
+package com.example.canteen.notification;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.stereotype.Component;
+
+/** The handler for the annual-statement queue. Spring's listener container calls it for each message. */
+@Component
+class StatementHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(StatementHandler.class);
+
+    @RabbitListener(queues = MessagingConfig.STATEMENT_QUEUE)
+    void sendStatement(StatementRequest request) throws InterruptedException {
+        String id = request.requestId();
+        log.info("[{}] 1/4 read the request: {} wants the {} statement", id, request.customerName(), request.year());
+        Thread.sleep(1000); // pretend: SELECT ... FROM orders WHERE customer = ? AND year = ?
+        log.info("[{}] 2/4 ran the query", id);
+        Thread.sleep(1000); // pretend: build a PDF from the rows
+        log.info("[{}] 3/4 saved the result as a PDF", id);
+        Thread.sleep(1000); // pretend: send the e-mail
+        log.info("[{}] 4/4 e-mailed the PDF to {}", id, request.customerName());
+    }
+}
+```
+
+**W4.** Rebuild and restart notification-service, and follow its log:
+
+```bash
+./mvnw -q -pl notification-service package -DskipTests
+docker compose up -d --build --wait notification-service
+docker compose logs -f notification-service
+```
+
+**W5.** In another terminal, fire a request. The requester is `curl`, talking to RabbitMQ's HTTP API
+(`amq.default` is the default exchange's name there):
+
+```bash
+curl -u guest:guest -H 'Content-Type: application/json' \
+  -X POST http://localhost:15672/api/exchanges/%2F/amq.default/publish \
+  -d '{"routing_key":"annual-statement","properties":{"content_type":"application/json"},"payload_encoding":"string",
+       "payload":"{\"requestId\":\"r-1\",\"customerName\":\"Asha\",\"year\":2025}"}'
+```
+
+**You should see** `{"routed":true}` at once, and then the four steps in the log over about 3 seconds.
+
+**W6.** Now the handler is down: `docker compose stop notification-service`. Fire three requests
+(change `r-1` to `r-2`, `r-3`, `r-4`). Each still answers `{"routed":true}`. In the UI, **Queues ->
+annual-statement** shows *Ready: 3*. Start it again (`docker compose start notification-service`) and
+watch it work through all three, one after the other.
+
+Questions:
+
+1. What did `curl` wait for? (Only for RabbitMQ to take the message. Not for the PDF. "Fire and forget".)
+2. You wrote no loop that reads the queue. Who takes messages out and calls `sendStatement`? (Spring's
+   listener container, `SimpleMessageListenerContainer`: the lecture's *queueManager*.)
+3. The requester was `curl`, the handler is Java. What do they share? (Only the queue name and the
+   JSON. That is the lecture's "heterogeneous environments".)
+4. What happens if you fire a request before the queue exists? (Try a wrong routing key: the answer is
+   `{"routed":false}` and the message is gone. Consumers declare their queues; start them first.)
 
 ---
 
@@ -159,8 +264,9 @@ public class PickupScreenServiceApplication {
 
 **2e.** `MessagingConfig.java`: copy `kitchen-service/src/main/java/com/example/canteen/kitchen/MessagingConfig.java`
 into the `screen` folder. Change the `package` line to `com.example.canteen.screen`. Then replace the
-routing keys, the queue name and `topology()` with this. **This is where you declare your queues and
-bindings**: the consumer owns its queues.
+routing keys, the queue names (also the two mediator ones, `MEDIATOR_EXCHANGE` and `PREPARE_ORDER_QUEUE`)
+and `topology()` with this. You can delete `channelWithDeadLetterQueue` too: the screen has no mediator
+channel. **This is where you declare your queues and bindings**: the consumer owns its queues.
 
 ```java
 // Routing keys we listen to:
@@ -350,6 +456,72 @@ exercise 5.
 
 ---
 
+## Step 5: The same order, run by an event mediator (20 min)
+
+Steps 1 to 4 used the **broker topology**: no service knows the whole flow; each one reacts to an event
+and publishes the next. Now run the same order through the **mediator topology**: one central event
+mediator, `order-mediator`, knows the steps and sends one request per step (README, section 3.1).
+
+**5a.** Send a mediated order and read the mediator's log:
+
+```bash
+curl -i -X POST 'localhost:9001/orders?topology=mediator' -H 'Content-Type: application/json' \
+  -d '{"customerName":"Farah","items":[{"name":"Pongal","quantity":2,"price":3.50}]}'
+docker compose logs order-mediator | grep <id>
+```
+
+**You should see** seven lines: `got OrderPlaced`, `sent ChargePayment`, `got PaymentResult`,
+`sent OrderStatusChanged(PAID)`, `sent PrepareOrder`, `got OrderPrepared`, `sent OrderStatusChanged(READY)`.
+`curl localhost:9001/orders/<id>` says `"topology":"MEDIATOR"` and `READY`.
+
+Now try `curl "localhost:9004/notifications?orderId=<id>"`. **You should see** `[]`. Why? (In this
+topology payment-service and the kitchen reply only to the mediator. Nothing is published on
+`canteen.events`, so notification-service, bound to `#` there, hears nothing.)
+
+**5b.** Look at the channels in the UI:
+
+1. **Exchanges -> canteen.mediator.** Type `direct`. Six bindings, and each routing key is the name of
+   the one queue it goes to. These are point-to-point channels: the lecture's queue model.
+2. **Queues.** Find the mediator's **event queue** `order-mediator.order-placed`, the **event channels**
+   `payment-service.charge-payment`, `kitchen-service.prepare-order` and `order-service.order-status`, and
+   the mediator's two reply queues `order-mediator.payment-result` and `order-mediator.order-prepared`.
+   Each has one consumer.
+
+**5c.** Stop the kitchen and see where the mediated flow waits:
+
+```bash
+docker compose stop kitchen-service
+curl -i -X POST 'localhost:9001/orders?topology=mediator' -H 'Content-Type: application/json' \
+  -d '{"customerName":"Gita","items":[{"name":"Upma","quantity":1,"price":2.50}]}'
+docker compose logs order-mediator | grep <id>
+```
+
+**You should see** the order stop at `PAID`. The mediator's last line is `sent PrepareOrder to
+kitchen-service.prepare-order`, and its workflow is `WAITING_FOR_KITCHEN`. In the UI,
+`kitchen-service.prepare-order` has *Ready: 1*. Open it, **Get messages** (Ack mode "Nack message requeue
+true", so it stays): the payload carries the items, and the `reply_to` property says where the kitchen
+must answer: `canteen.mediator/order-mediator.order-prepared`.
+
+Start the kitchen again (`docker compose start kitchen-service`). The order becomes `READY`.
+
+Questions:
+
+1. While the kitchen was down, where was the state of this order? (In three places: order-service said
+   `PAID`, the mediator's workflow said `WAITING_FOR_KITCHEN`, and the ticket waited in the kitchen's
+   queue.)
+2. In the broker topology (step 4b), who would notice that the kitchen never answers? And here? (There:
+   nobody; no one knows the whole flow. Here: the mediator knows it is waiting, so it is the natural place
+   for a timeout. This one has none yet.)
+3. Repeat 5c, but restart the mediator while the kitchen is down (`docker compose restart order-mediator`),
+   then start the kitchen. What happens, and why? (The mediator kept its workflows in memory and lost
+   them. It logs `got OrderPrepared ... for an order we have no workflow for: ignored`, and the order stays
+   `PAID` forever. A real mediator stores its workflow state in its own database.)
+4. Which services did you have to change to add the mediator? Which would you change to add a new step?
+   (Payment, kitchen and order-service each got a channel; a new step means changing the mediator. In the
+   broker topology a new subscriber changes nobody: compare step 2.)
+
+---
+
 ## Exercises
 
 ### 1. A loyalty-service
@@ -422,3 +594,45 @@ After fixing the screen bug from step 4, move the dead letters back to their que
 
 Think: what if the bug is not fixed yet? (The message bounces between the queue and the DLQ. Read the
 `count` in the `x-death` header and stop after a few replays.)
+
+### 6. Model the exam evaluation with the broker topology
+
+The EDA lecture designs an online exam evaluation system (OAES) with the **mediator** topology: an "evaluate
+exam" mediator puts each paper on a paper queue; an "evaluate paper" mediator sends each answer to an MCQ,
+true/false or descriptive evaluator; evaluated papers go on to a mark sheet, and mark sheets to a rank
+list. Messages carry only ids; the processors share a database. The lecture ends with an open question:
+how would you model it with the **broker** topology?
+
+Answer it on paper (or in a small design doc), using this repo as the model:
+
+1. List the events, in the lecture's style (`EXAM_SUBMITTED`, ...), with a record name and a routing key
+   for each (`exam.submitted`, ...).
+2. Draw one topic exchange and the queues: which processor subscribes to which routing keys? Where do
+   you use `*` or `#`?
+3. Show the event chain from "exam submitted" to "rank list published". No processor may call another,
+   and there is no mediator.
+4. The hard part: without a mediator, who knows that **all** answers of a paper are evaluated, or that
+   **all** papers of an exam have a mark sheet? What state does that processor keep, and what must each
+   event carry?
+5. Make it safe: what happens if an "answer evaluated" event arrives twice? Which processors can run as
+   several competing instances?
+6. Compare with the lecture's mediator design: what got easier, what got harder? Where does the state
+   live in each?
+
+Bonus: build the first two steps as new services in this repo.
+
+### 7. Tell the customer in the mediator topology
+
+Step 5a showed that mediated orders never reach notification-service. Fix that in two ways, and compare:
+
+- **(a) A new step in the mediator.** notification-service declares a channel
+  `notification-service.notify` on `canteen.mediator`. The mediator sends a `Notify` request at each
+  status change (`OrderWorkflows` decides, `OrderMediator` sends). Queue model.
+- **(b) The mediator publishes its outcome.** At each status change the mediator also publishes an
+  `OrderStatusChanged` event on `canteen.events` (routing key `mediator.order-status-changed`).
+  notification-service needs **no change**: its `#` queue gets it, and its tolerant reader prints
+  `OrderStatusChanged for order ...`. That is a mediator using the topic model.
+
+Which services did you change in (a), in (b), and in the broker topology's step 2? Which design would you
+pick if three more teams want to know about status changes next month?
+
