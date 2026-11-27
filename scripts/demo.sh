@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Walks through the six lessons of this project and checks each one.
+# Walks through the seven lessons of this project and checks each one.
+# Lessons 1-6 use the broker topology (the default); lesson 7 the mediator topology.
 #
 # Start the system first:
 #   ./mvnw -q package -DskipTests
@@ -18,6 +19,7 @@ RABBIT_API=http://localhost:15672/api
 RABBIT_AUTH=guest:guest # RabbitMQ's local-dev default login
 KITCHEN_QUEUE=kitchen-service.payment-approved
 PAYMENT_DLQ=payment-service.order-placed.dlq
+MEDIATOR_EVENT_QUEUE=order-mediator.order-placed
 
 # ---------------------------------------------------------------- helpers
 
@@ -45,10 +47,11 @@ wait_for_url() { # wait_for_url <url> [curl options]
   fail "$url is not reachable. Did you run: docker compose up -d --build --wait ?"
 }
 
-place_order() { # place_order <customer> <item> <quantity> <price>  -> prints the order id
-  local body response code
+place_order() { # place_order <customer> <item> <quantity> <price> [topology]  -> prints the order id
+  local body response code url="$ORDERS/orders"
+  [[ -n ${5:-} ]] && url="$url?topology=$5" # broker (the default) or mediator
   body=$(printf '{"customerName":"%s","items":[{"name":"%s","quantity":%s,"price":%s}]}' "$1" "$2" "$3" "$4")
-  response=$(curl -s -w '\n%{http_code}' -X POST "$ORDERS/orders" -H 'Content-Type: application/json' -d "$body")
+  response=$(curl -s -w '\n%{http_code}' -X POST "$url" -H 'Content-Type: application/json' -d "$body")
   code=$(tail -n1 <<<"$response")
   [[ $code == 202 ]] || fail "POST /orders answered $code, expected 202 Accepted"
   head -n1 <<<"$response" | json_string id
@@ -111,6 +114,16 @@ publish() { # publish <routing key> <payload>: put a message on canteen.events t
 
 kitchen_logs() { docker compose logs --no-color --no-log-prefix kitchen-service; }
 
+history_of() { curl -s "$ORDERS/orders/$1" | grep -o '"event":"[A-Za-z]*"' | cut -d'"' -f4 | tr '\n' ' '; }
+
+exchange_type() { curl -s -u "$RABBIT_AUTH" "$RABBIT_API/exchanges/%2F/$1" | json_string type; }
+
+bindings_of() { # bindings_of <exchange>: one "<routing key> -> <queue>" line per binding, from the management API
+  curl -s -u "$RABBIT_AUTH" "$RABBIT_API/exchanges/%2F/$1/bindings/source" |
+    grep -oE '"(destination|routing_key)":"[^"]*"' | cut -d'"' -f4 | paste - - |
+    while read -r queue key; do printf '%s -> %s\n' "$key" "$queue"; done
+}
+
 # Run a docker compose command, show it, and only print compose's own output if it fails.
 compose() {
   local out
@@ -136,7 +149,7 @@ heading "1. Happy path: OrderPlaced -> PaymentApproved -> OrderReady"
 id=$(place_order "Asha" "Masala dosa" 2 3.50)
 info "POST /orders answered 202 Accepted. Order $id is PENDING; now we poll GET /orders/$id"
 wait_for_status "$id" READY 30
-info "history: $(curl -s "$ORDERS/orders/$id" | grep -o '"event":"[A-Za-z]*"' | cut -d'"' -f4 | tr '\n' ' ')"
+info "history: $(history_of "$id")"
 ok "order $id is READY (eventual consistency: it got there a few seconds after we asked)"
 wait_for_notifications "$id" OrderPlaced PaymentApproved OrderReady
 ok "notification-service got its own copy of OrderPlaced, PaymentApproved and OrderReady (fan-out)"
@@ -215,4 +228,51 @@ ok "$PAYMENT_DLQ went from $before to $((before + 2)) messages; the queue itself
 info "notification-service also got both, so notification-service.all-events.dlq has them too"
 info "look at them: RabbitMQ UI -> Queues -> $PAYMENT_DLQ -> Get messages"
 
-printf '\nPASS: all six lessons worked.\n'
+heading "7. Mediator topology: one event mediator runs the same flow"
+id=$(place_order "Farah" "Pongal" 2 3.50 mediator)
+info "POST /orders?topology=mediator answered 202. OrderPlaced went to the mediator's event queue $MEDIATOR_EVENT_QUEUE"
+wait_for_status "$id" READY 30
+grep -q '"topology":"MEDIATOR"' <<<"$(curl -s "$ORDERS/orders/$id")" || fail "order $id is not a mediated order"
+info "history: $(history_of "$id")"
+ok "mediated order $id is READY; order-service only applied the mediator's status changes"
+declined=$(place_order "Big Spender" "Thali" 20 6.00 mediator) # total 120.00, over the card limit
+wait_for_status "$declined" DECLINED 30
+sleep 3 # give the kitchen time to do something wrong
+[[ $(order_status "$declined") == DECLINED ]] || fail "order $declined left DECLINED"
+grep -q "$declined" <<<"$(kitchen_logs)" && fail "the kitchen saw declined order $declined"
+ok "mediated order $declined is DECLINED; the mediator never sent it to the kitchen"
+
+info "the mediator's step log for $id (docker compose logs order-mediator | grep <id>):"
+steps=$(docker compose logs --no-color --no-log-prefix order-mediator | grep "\[order $id\]" || true)
+sed 's/^/    /' <<<"$steps"
+for step in "sent ChargePayment" "sent OrderStatusChanged(PAID)" "sent PrepareOrder" "-> COMPLETED" \
+  "sent OrderStatusChanged(READY)"; do
+  grep -qF -e "$step" <<<"$steps" || fail "the mediator's log for $id has no '$step'"
+done
+ok "one place knows the whole flow and its state: order-mediator"
+
+[[ $(notifications_for "$id") == "[]" ]] || fail "an event of mediated order $id reached canteen.events"
+ok "notification-service (bound to # on canteen.events) saw nothing of $id: the processors replied only to the mediator"
+
+[[ $(exchange_type canteen.mediator) == direct ]] || fail "canteen.mediator is not a direct exchange"
+mediator_bindings=$(bindings_of canteen.mediator)
+info "canteen.mediator is a direct exchange. Its bindings (routing key -> queue):"
+sed 's/^/    /' <<<"$mediator_bindings"
+while read -r key _ queue; do
+  [[ $key == "$queue" ]] || fail "routing key $key goes to $queue: expected the queue's own name"
+done <<<"$mediator_bindings"
+[[ -z $(cut -d' ' -f1 <<<"$mediator_bindings" | sort | uniq -d) ]] || fail "a routing key reaches two queues"
+for queue in "$MEDIATOR_EVENT_QUEUE" payment-service.charge-payment kitchen-service.prepare-order order-service.order-status; do
+  wait_for_queue_field "$queue" consumers 1 30
+done
+info "event queue and channels: $MEDIATOR_EVENT_QUEUE, payment-service.charge-payment, kitchen-service.prepare-order and order-service.order-status have 1 consumer each"
+ok "each routing key reaches exactly one queue, read by one processor: point-to-point channels (queue model)"
+
+[[ $(exchange_type canteen.events) == topic ]] || fail "canteen.events is not a topic exchange"
+copies=$(bindings_of canteen.events | grep -E '^(order\.placed|#) -> ' || true)
+info "canteen.events is a topic exchange. An event with routing key order.placed is copied to:"
+sed 's/^/    /' <<<"$copies"
+(($(wc -l <<<"$copies") >= 2)) || fail "order.placed should reach at least two queues"
+ok "the broker topology broadcasts each event to every subscriber (topic model); the mediator addresses one queue at a time"
+
+printf '\nPASS: all seven lessons worked.\n'

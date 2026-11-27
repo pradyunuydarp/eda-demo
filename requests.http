@@ -33,6 +33,22 @@ Content-Type: application/json
   "items": [ { "name": "Thali", "quantity": 20, "price": 6.00 } ]
 }
 
+### 3b. The same cheap order, run by the event mediator (mediator topology). Expect "topology": "MEDIATOR".
+# Then: docker compose logs order-mediator | grep <id>
+POST {{orders}}/orders?topology=mediator
+Content-Type: application/json
+
+{
+  "customerName": "Farah",
+  "items": [ { "name": "Pongal", "quantity": 2, "price": 3.50 } ]
+}
+
+### 3c. An unknown topology. Expect 400.
+POST {{orders}}/orders?topology=telepathy
+Content-Type: application/json
+
+{ "customerName": "Asha", "items": [ { "name": "Idli", "quantity": 1, "price": 1.50 } ] }
+
 ### 4. All orders.
 GET {{orders}}/orders
 
@@ -55,6 +71,10 @@ GET {{orders}}/actuator/health
 
 ### 9. How many messages wait in the kitchen queue? Look for "messages" and "consumers".
 GET {{rabbit}}/queues/%2F/kitchen-service.payment-approved
+Authorization: {{rabbitAuth}}
+
+### 9b. The mediator topology's routing table: a direct exchange, routing key = queue name.
+GET {{rabbit}}/exchanges/%2F/canteen.mediator/bindings/source
 Authorization: {{rabbitAuth}}
 
 ### 10. Publish an OrderPlaced by hand. Send it twice: payment-service charges once and logs "Duplicate ... ignored".

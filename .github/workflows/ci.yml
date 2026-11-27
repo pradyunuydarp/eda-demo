@@ -31,7 +31,7 @@ jobs:
         run: ./mvnw -B -q package -DskipTests
       - name: Start RabbitMQ and the services
         run: docker compose up -d --build --wait
-      - name: Run the six lessons
+      - name: Run the seven lessons
         run: scripts/demo.sh
       - name: Show logs
         if: failure()
