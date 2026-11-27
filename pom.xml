@@ -22,6 +22,7 @@
     <!-- Each module is an independent Spring Boot service. They share NO code on purpose. -->
     <modules>
         <module>order-service</module>
+        <module>payment-service</module>
     </modules>
 
     <properties>
