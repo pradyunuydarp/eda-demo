@@ -1,0 +1,101 @@
+# HTTP requests for the canteen. Works with the VS Code "REST Client" extension and the IntelliJ HTTP Client.
+# Start the system first: ./mvnw -q package -DskipTests && docker compose up -d --build --wait
+
+@orders = http://localhost:9001
+@notifications = http://localhost:9004
+@rabbit = http://localhost:15672/api
+# guest:guest in Base64. RabbitMQ's local-dev login; never use it outside your laptop.
+@rabbitAuth = Basic Z3Vlc3Q6Z3Vlc3Q=
+
+### 1. Place a cheap order (total 8.20). Expect 202 Accepted and a Location header.
+# @name placeOrder
+POST {{orders}}/orders
+Content-Type: application/json
+
+{
+  "customerName": "Asha",
+  "items": [
+    { "name": "Masala dosa", "quantity": 2, "price": 3.50 },
+    { "name": "Filter coffee", "quantity": 1, "price": 1.20 }
+  ]
+}
+
+### 2. Poll that order: PENDING -> PAID -> READY. Look at "history".
+# VS Code REST Client takes the id from request 1. In IntelliJ, paste the id from the Location header.
+GET {{orders}}/orders/{{placeOrder.response.body.$.id}}
+
+### 3. An expensive order (total 120.00 > 100.00 card limit). It ends DECLINED and never reaches the kitchen.
+POST {{orders}}/orders
+Content-Type: application/json
+
+{
+  "customerName": "Big Spender",
+  "items": [ { "name": "Thali", "quantity": 20, "price": 6.00 } ]
+}
+
+### 4. All orders.
+GET {{orders}}/orders
+
+### 5. A bad request: no items. Expect 400 with a problem-details body.
+POST {{orders}}/orders
+Content-Type: application/json
+
+{ "customerName": "Asha", "items": [] }
+
+### 6. The notification feed, newest first. One OrderPlaced shows up here AND at payment-service: fan-out.
+GET {{notifications}}/notifications
+
+### 7. Notifications for one order.
+GET {{notifications}}/notifications?orderId={{placeOrder.response.body.$.id}}
+
+### 8. Health (also shows whether RabbitMQ is reachable).
+GET {{orders}}/actuator/health
+
+# ---------------------------------------------------------------- RabbitMQ management API
+
+### 9. How many messages wait in the kitchen queue? Look for "messages" and "consumers".
+GET {{rabbit}}/queues/%2F/kitchen-service.payment-approved
+Authorization: {{rabbitAuth}}
+
+### 10. Publish an OrderPlaced by hand. Send it twice: payment-service charges once and logs "Duplicate ... ignored".
+POST {{rabbit}}/exchanges/%2F/canteen.events/publish
+Authorization: {{rabbitAuth}}
+Content-Type: application/json
+
+{
+  "routing_key": "order.placed",
+  "properties": { "content_type": "application/json", "delivery_mode": 2 },
+  "payload_encoding": "string",
+  "payload": "{\"eventId\":\"11111111-2222-3333-4444-555555555555\",\"eventType\":\"OrderPlaced\",\"occurredAt\":\"2026-01-01T12:00:00Z\",\"orderId\":\"hand-made-1\",\"customerName\":\"Echo\",\"items\":[],\"total\":4.00}"
+}
+
+### 11. Publish a poison message (no orderId). It goes straight to payment-service.order-placed.dlq.
+POST {{rabbit}}/exchanges/%2F/canteen.events/publish
+Authorization: {{rabbitAuth}}
+Content-Type: application/json
+
+{
+  "routing_key": "order.placed",
+  "properties": { "content_type": "application/json", "delivery_mode": 2 },
+  "payload_encoding": "string",
+  "payload": "{\"eventId\":\"poison-1\",\"eventType\":\"OrderPlaced\",\"customerName\":\"Mallory\",\"total\":5.00}"
+}
+
+### 12. Publish a message that is not JSON at all. Same result: DLQ.
+POST {{rabbit}}/exchanges/%2F/canteen.events/publish
+Authorization: {{rabbitAuth}}
+Content-Type: application/json
+
+{
+  "routing_key": "order.placed",
+  "properties": { "content_type": "application/json", "delivery_mode": 2 },
+  "payload_encoding": "string",
+  "payload": "this is not json"
+}
+
+### 13. Peek at up to 5 messages in the DLQ (they stay there). The "x-death" header says why and where each one died.
+POST {{rabbit}}/queues/%2F/payment-service.order-placed.dlq/get
+Authorization: {{rabbitAuth}}
+Content-Type: application/json
+
+{ "count": 5, "ackmode": "ack_requeue_true", "encoding": "auto" }

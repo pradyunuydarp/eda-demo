@@ -1,0 +1,83 @@
+# The whole canteen: one RabbitMQ broker and four services.
+#
+#   ./mvnw -q package -DskipTests      # build the four jars
+#   docker compose up -d --build --wait
+#   scripts/demo.sh
+#
+# Only these ports are published on your machine:
+#   9001  order-service         (HTTP API)
+#   9004  notification-service  (HTTP API)
+#   5672  RabbitMQ AMQP         (so you can run a service from your IDE)
+#   15672 RabbitMQ management UI, http://localhost:15672, login guest / guest (local dev only)
+#
+# payment-service and kitchen-service have no published port: nobody calls them. They only talk to RabbitMQ.
+
+x-service: &service
+  restart: unless-stopped
+  environment:
+    SPRING_RABBITMQ_HOST: rabbitmq
+  depends_on:
+    rabbitmq:
+      condition: service_healthy
+
+services:
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    # RabbitMQ names its data directory after the host name. A fixed host name keeps the
+    # data (durable queues and persistent messages) across container restarts.
+    hostname: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 10s
+
+  order-service:
+    <<: *service
+    build: ./order-service
+    ports:
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9001/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  payment-service:
+    <<: *service
+    build: ./payment-service
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9002/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # Scalable: no container_name and no host port, so `docker compose up -d --scale kitchen-service=3` works.
+  kitchen-service:
+    <<: *service
+    build: ./kitchen-service
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9003/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  notification-service:
+    <<: *service
+    build: ./notification-service
+    ports:
+      - "9004:9004"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9004/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  rabbitmq-data:
