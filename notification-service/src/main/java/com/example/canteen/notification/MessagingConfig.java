@@ -14,10 +14,12 @@ import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.core.TopicExchange;
+import org.springframework.amqp.rabbit.connection.ConnectionNameStrategy;
 import org.springframework.amqp.support.converter.DefaultJacksonJavaTypeMapper;
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConversionException;
 import org.springframework.amqp.support.converter.MessageConverter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.rabbitmq.autoconfigure.RabbitListenerRetrySettingsCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -107,6 +109,12 @@ class MessagingConfig {
             }
         });
         return converter;
+    }
+
+    /** Names our connection after the service, so you can tell them apart in the RabbitMQ UI (Connections). */
+    @Bean
+    ConnectionNameStrategy connectionName(@Value("${spring.application.name}") String serviceName) {
+        return connectionFactory -> serviceName;
     }
 
     /**

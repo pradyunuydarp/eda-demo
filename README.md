@@ -146,7 +146,8 @@ What to look at:
   Scale the kitchen and watch the number change.
 - **Queues -> payment-service.order-placed.dlq -> Get messages.** The dead letters. The `x-death`
   header says which queue rejected the message and why.
-- **Connections / Channels.** One connection per running service instance.
+- **Connections / Channels.** One connection per running service instance, named after the service
+  (see `connectionName()` in `MessagingConfig`). Three kitchen instances: three connections.
 - **Exchanges -> canteen.events -> Publish message.** Publish an event by hand
   (set the property `content_type` = `application/json`).
 
