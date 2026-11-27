@@ -2,6 +2,7 @@ package com.example.canteen.payment;
 
 import java.nio.charset.StandardCharsets;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Container;
@@ -15,6 +16,7 @@ import org.springframework.amqp.core.MessageBuilder;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -49,6 +51,15 @@ class PaymentServiceIntegrationTest {
         admin.declareQueue(queue);
         admin.declareBinding(BindingBuilder.bind(queue).to(new TopicExchange("canteen.events")).with("payment.*"));
         admin.purgeQueue(PAYMENT_EVENTS, false);
+    }
+
+    /**
+     * Stop our listeners before Testcontainers stops the broker (JUnit runs {@code @AfterAll} first).
+     * Otherwise they try to reconnect to a broker that is gone and log a harmless but scary ERROR.
+     */
+    @AfterAll
+    static void stopListenersBeforeTheBrokerStops(@Autowired RabbitListenerEndpointRegistry listeners) {
+        listeners.stop();
     }
 
     @Test
