@@ -63,15 +63,25 @@ class MessagingConfig {
     static final String PAYMENT_DECLINED_QUEUE = "order-service.payment-declined";
     static final String ORDER_READY_QUEUE = "order-service.order-ready";
 
+    // Mediator topology (README, section 3.1). A second exchange, canteen.mediator, of type DIRECT:
+    // point-to-point channels whose routing key is the queue name. We send a mediated order's OrderPlaced
+    // to the mediator's event queue (declared by order-mediator), and the mediator sends status changes
+    // to our own channel.
+    static final String MEDIATOR_EXCHANGE = "canteen.mediator";
+    static final String MEDIATOR_EVENT_QUEUE = "order-mediator.order-placed";
+    static final String ORDER_STATUS_QUEUE = "order-service.order-status";
+
     @Bean
     Declarables topology() {
         TopicExchange events = new TopicExchange(EXCHANGE); // durable, not auto-deleted
+        DirectExchange mediator = new DirectExchange(MEDIATOR_EXCHANGE);
         DirectExchange deadLetters = new DirectExchange(DEAD_LETTER_EXCHANGE);
 
-        List<Declarable> all = new ArrayList<>(List.of(events, deadLetters));
+        List<Declarable> all = new ArrayList<>(List.of(events, mediator, deadLetters));
         all.addAll(queueWithDeadLetterQueue(PAYMENT_APPROVED_QUEUE, PAYMENT_APPROVED, events, deadLetters));
         all.addAll(queueWithDeadLetterQueue(PAYMENT_DECLINED_QUEUE, PAYMENT_DECLINED, events, deadLetters));
         all.addAll(queueWithDeadLetterQueue(ORDER_READY_QUEUE, ORDER_READY, events, deadLetters));
+        all.addAll(channelWithDeadLetterQueue(ORDER_STATUS_QUEUE, mediator, deadLetters));
         return new Declarables(all);
     }
 
@@ -94,6 +104,26 @@ class MessagingConfig {
                 queue,
                 dlq,
                 BindingBuilder.bind(queue).to(events).with(routingKey),
+                BindingBuilder.bind(dlq).to(deadLetters).with(dlqName));
+    }
+
+    /**
+     * A point-to-point channel for the mediator topology: a durable queue bound to the direct exchange
+     * {@code canteen.mediator} with its own name as the routing key, plus its dead-letter queue.
+     * One routing key, one queue: whatever is sent there is processed once, by us.
+     */
+    static List<Declarable> channelWithDeadLetterQueue(String queueName, DirectExchange mediator,
+                                                       DirectExchange deadLetters) {
+        String dlqName = queueName + ".dlq";
+        Queue queue = QueueBuilder.durable(queueName)
+                .deadLetterExchange(DEAD_LETTER_EXCHANGE)
+                .deadLetterRoutingKey(dlqName)
+                .build();
+        Queue dlq = QueueBuilder.durable(dlqName).build();
+        return List.of(
+                queue,
+                dlq,
+                BindingBuilder.bind(queue).to(mediator).with(queueName),
                 BindingBuilder.bind(dlq).to(deadLetters).with(dlqName));
     }
 

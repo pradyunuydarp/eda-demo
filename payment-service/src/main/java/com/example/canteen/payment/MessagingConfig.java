@@ -60,13 +60,21 @@ class MessagingConfig {
     // Our own queue.
     static final String ORDER_PLACED_QUEUE = "payment-service.order-placed";
 
+    // Mediator topology (README, section 3.1). The event mediator sends ChargePayment to our own
+    // point-to-point channel on the direct exchange canteen.mediator, and we reply to the address in the
+    // message's reply_to property. We publish nothing on canteen.events for these.
+    static final String MEDIATOR_EXCHANGE = "canteen.mediator";
+    static final String CHARGE_PAYMENT_QUEUE = "payment-service.charge-payment";
+
     @Bean
     Declarables topology() {
         TopicExchange events = new TopicExchange(EXCHANGE); // durable, not auto-deleted
+        DirectExchange mediator = new DirectExchange(MEDIATOR_EXCHANGE);
         DirectExchange deadLetters = new DirectExchange(DEAD_LETTER_EXCHANGE);
 
-        List<Declarable> all = new ArrayList<>(List.of(events, deadLetters));
+        List<Declarable> all = new ArrayList<>(List.of(events, mediator, deadLetters));
         all.addAll(queueWithDeadLetterQueue(ORDER_PLACED_QUEUE, ORDER_PLACED, events, deadLetters));
+        all.addAll(channelWithDeadLetterQueue(CHARGE_PAYMENT_QUEUE, mediator, deadLetters));
         return new Declarables(all);
     }
 
@@ -89,6 +97,26 @@ class MessagingConfig {
                 queue,
                 dlq,
                 BindingBuilder.bind(queue).to(events).with(routingKey),
+                BindingBuilder.bind(dlq).to(deadLetters).with(dlqName));
+    }
+
+    /**
+     * A point-to-point channel for the mediator topology: a durable queue bound to the direct exchange
+     * {@code canteen.mediator} with its own name as the routing key, plus its dead-letter queue.
+     * One routing key, one queue: whatever is sent there is processed once, by us.
+     */
+    static List<Declarable> channelWithDeadLetterQueue(String queueName, DirectExchange mediator,
+                                                       DirectExchange deadLetters) {
+        String dlqName = queueName + ".dlq";
+        Queue queue = QueueBuilder.durable(queueName)
+                .deadLetterExchange(DEAD_LETTER_EXCHANGE)
+                .deadLetterRoutingKey(dlqName)
+                .build();
+        Queue dlq = QueueBuilder.durable(dlqName).build();
+        return List.of(
+                queue,
+                dlq,
+                BindingBuilder.bind(queue).to(mediator).with(queueName),
                 BindingBuilder.bind(dlq).to(deadLetters).with(dlqName));
     }
 

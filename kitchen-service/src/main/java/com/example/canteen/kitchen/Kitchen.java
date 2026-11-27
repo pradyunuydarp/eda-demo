@@ -5,19 +5,25 @@ import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.concurrent.ThreadLocalRandom;
 
+import com.example.canteen.kitchen.events.OrderPrepared;
 import com.example.canteen.kitchen.events.OrderReady;
 import com.example.canteen.kitchen.events.PaymentApproved;
+import com.example.canteen.kitchen.events.PrepareOrder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
+import org.springframework.amqp.core.Address;
 import org.springframework.amqp.core.AmqpTemplate;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.amqp.support.AmqpHeaders;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
 
 /**
- * Cooks paid orders, one ticket at a time.
+ * Cooks paid orders, one ticket at a time. Tickets come from two queues: PaymentApproved (broker
+ * topology) and PrepareOrder (mediator topology). The cooking is the same.
  *
  * <p>Run several instances ({@code docker compose up -d --scale kitchen-service=3}) and they all read
  * from the same queue. RabbitMQ gives each message to exactly one of them: <b>competing consumers</b>.
@@ -54,6 +60,35 @@ class Kitchen {
         amqp.convertAndSend(MessagingConfig.EXCHANGE, MessagingConfig.ORDER_READY,
                 OrderReady.of(event.orderId(), instance));
         log.info("Order {} is ready, cooked by kitchen instance {} in {} ms", event.orderId(), instance, millis);
+    }
+
+    /**
+     * SEA action (mediator topology): invoked by event PREPARE_ORDER. Fires ORDER_PREPARED, but only to the
+     * mediator's return address in {@code reply_to}. Never calls another action. Same cooking as above; the
+     * kitchen does not know whether payment came before it or what happens after it.
+     *
+     * <p>Idempotency: the kitchen keeps no list of processed ids (with several instances, a redelivered
+     * ticket may land on another instance anyway). A repeated ticket is cooked twice at worst, and the
+     * mediator ignores the second OrderPrepared: its workflow only moves forward.
+     */
+    @RabbitListener(queues = MessagingConfig.PREPARE_ORDER_QUEUE)
+    void onPrepareOrder(PrepareOrder command,
+                        @Header(name = AmqpHeaders.REPLY_TO, required = false) String replyTo) {
+        if (command.eventId() == null || command.orderId() == null
+                || command.items() == null || command.items().isEmpty()) {
+            throw new AmqpRejectAndDontRequeueException("Malformed PrepareOrder (needs ids and items): " + command);
+        }
+        if (replyTo == null || replyTo.isBlank()) {
+            throw new AmqpRejectAndDontRequeueException("PrepareOrder without reply_to: " + command);
+        }
+        log.info("Kitchen instance {} took the ticket for order {}: {}", instance, command.orderId(),
+                command.items().stream().map(i -> i.quantity() + " x " + i.name()).toList());
+        long millis = cook();
+        Address reply = new Address(replyTo);
+        amqp.convertAndSend(reply.getExchangeName(), reply.getRoutingKey(),
+                OrderPrepared.of(command.orderId(), instance));
+        log.info("Order {} is prepared, cooked by kitchen instance {} in {} ms -> replied to {}",
+                command.orderId(), instance, millis, reply);
     }
 
     String instance() {

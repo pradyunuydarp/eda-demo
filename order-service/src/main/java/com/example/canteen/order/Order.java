@@ -8,6 +8,10 @@ import java.util.UUID;
 
 /**
  * An order as order-service sees it. Immutable: every change returns a new {@code Order}.
+ *
+ * <p>In the EDA lecture's event model (README, section 2) this is the <b>object</b>; {@code status} is its
+ * <b>state</b>; events move it from state to state. {@code topology} says which event-handling topology
+ * runs it: broker (default) or mediator.
  */
 public record Order(
         String id,
@@ -15,6 +19,7 @@ public record Order(
         List<OrderItem> items,
         BigDecimal total,
         OrderStatus status,
+        Topology topology,
         Instant createdAt,
         List<HistoryEntry> history) {
 
@@ -23,10 +28,10 @@ public record Order(
         history = List.copyOf(history);
     }
 
-    static Order place(String customerName, List<OrderItem> items) {
+    static Order place(String customerName, List<OrderItem> items, Topology topology) {
         BigDecimal total = items.stream().map(OrderItem::subtotal).reduce(BigDecimal.ZERO, BigDecimal::add);
         return new Order(UUID.randomUUID().toString(), customerName, items, total,
-                OrderStatus.PENDING, Instant.now(), List.of());
+                OrderStatus.PENDING, topology, Instant.now(), List.of());
     }
 
     /**
@@ -48,11 +53,11 @@ public record Order(
     }
 
     Order moveTo(OrderStatus next, HistoryEntry entry) {
-        return new Order(id, customerName, items, total, next, createdAt, append(entry));
+        return new Order(id, customerName, items, total, next, topology, createdAt, append(entry));
     }
 
     Order withHistory(HistoryEntry entry) {
-        return new Order(id, customerName, items, total, status, createdAt, append(entry));
+        return new Order(id, customerName, items, total, status, topology, createdAt, append(entry));
     }
 
     private List<HistoryEntry> append(HistoryEntry entry) {

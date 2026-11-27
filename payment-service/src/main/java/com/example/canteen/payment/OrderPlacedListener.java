@@ -7,7 +7,7 @@ import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
 
 /**
- * Reads {@code payment-service.order-placed}. The JSON body becomes an {@link OrderPlaced}
+ * Broker topology: reads {@code payment-service.order-placed}. The JSON body becomes an {@link OrderPlaced}
  * because that is the parameter type.
  */
 @Component

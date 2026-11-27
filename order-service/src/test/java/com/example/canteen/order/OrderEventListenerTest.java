@@ -3,6 +3,7 @@ package com.example.canteen.order;
 import java.math.BigDecimal;
 import java.time.Instant;
 
+import com.example.canteen.order.events.OrderStatusChanged;
 import com.example.canteen.order.events.PaymentApproved;
 import org.junit.jupiter.api.Test;
 
@@ -33,6 +34,23 @@ class OrderEventListenerTest {
         PaymentApproved broken = new PaymentApproved("e-1", "PaymentApproved", Instant.now(), null, BigDecimal.ONE);
 
         assertThatThrownBy(() -> listener.onPaymentApproved(broken))
+                .isInstanceOf(AmqpRejectAndDontRequeueException.class);
+        verifyNoInteractions(orders);
+    }
+
+    @Test
+    void statusChangeFromTheMediatorMovesTheOrder() {
+        listener.onOrderStatusChanged(new OrderStatusChanged("o-1:READY", "OrderStatusChanged", Instant.now(), "o-1",
+                OrderStatus.READY, "ready for pickup, cooked by kitchen-1"));
+
+        verify(orders).apply(eq("o-1"), eq(OrderStatus.READY), eq("OrderStatusChanged"), eq("o-1:READY"), any(), any());
+    }
+
+    @Test
+    void statusChangeWithoutStatusIsRejected() {
+        OrderStatusChanged broken = new OrderStatusChanged("e-1", "OrderStatusChanged", Instant.now(), "o-1", null, "?");
+
+        assertThatThrownBy(() -> listener.onOrderStatusChanged(broken))
                 .isInstanceOf(AmqpRejectAndDontRequeueException.class);
         verifyNoInteractions(orders);
     }

@@ -1,6 +1,7 @@
 package com.example.canteen.order;
 
 import com.example.canteen.order.events.OrderReady;
+import com.example.canteen.order.events.OrderStatusChanged;
 import com.example.canteen.order.events.PaymentApproved;
 import com.example.canteen.order.events.PaymentDeclined;
 
@@ -9,7 +10,8 @@ import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.stereotype.Component;
 
 /**
- * Turns events from other services into order status changes.
+ * Turns events from other services into order status changes: the other services' events in the broker
+ * topology, the event mediator's status changes in the mediator topology.
  *
  * <p>Each method reads from one of our own queues. The JSON is converted to the parameter type.
  * If a method returns normally, the message is acknowledged and removed from the queue. If it throws,
@@ -43,6 +45,21 @@ class OrderEventListener {
         requireEnvelope(event.eventId(), event.orderId(), event);
         orders.apply(event.orderId(), OrderStatus.READY, "OrderReady", event.eventId(),
                 event.occurredAt(), "ready for pickup, cooked by " + event.preparedBy());
+    }
+
+    /**
+     * SEA action (mediator topology): invoked by event ORDER_STATUS_CHANGED, which the event mediator sends
+     * to our channel {@code order-service.order-status}. Moves the order to the status the mediator decided.
+     * Fires no event; never calls another action. The same forward-only rule makes it idempotent.
+     */
+    @RabbitListener(queues = MessagingConfig.ORDER_STATUS_QUEUE)
+    void onOrderStatusChanged(OrderStatusChanged event) {
+        requireEnvelope(event.eventId(), event.orderId(), event);
+        if (event.status() == null) {
+            throw new AmqpRejectAndDontRequeueException("Malformed OrderStatusChanged (needs status): " + event);
+        }
+        orders.apply(event.orderId(), event.status(), "OrderStatusChanged", event.eventId(),
+                event.occurredAt(), event.status() + " (from order-mediator): " + event.note());
     }
 
     /** A message without an id or order id can never be processed. Retrying won't help: send it to the DLQ. */

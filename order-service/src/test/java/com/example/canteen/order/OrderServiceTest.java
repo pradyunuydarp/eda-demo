@@ -37,6 +37,7 @@ class OrderServiceTest {
         verify(amqp).convertAndSend(eq("canteen.events"), eq("order.placed"), event.capture());
 
         assertThat(order.status()).isEqualTo(OrderStatus.PENDING);
+        assertThat(order.topology()).isEqualTo(Topology.BROKER); // the default
         assertThat(orders.find(order.id())).contains(order);
         assertThat(event.getValue().orderId()).isEqualTo(order.id());
         assertThat(event.getValue().eventType()).isEqualTo("OrderPlaced");
@@ -45,6 +46,35 @@ class OrderServiceTest {
         assertThat(event.getValue().items()).hasSize(2);
         assertThat(order.history()).singleElement()
                 .satisfies(h -> assertThat(h.eventId()).isEqualTo(event.getValue().eventId()));
+    }
+
+    @Test
+    void mediatedOrderGoesToTheMediatorsEventQueueAndNotToTheTopicExchange() {
+        Order order = orders.place("Asha", List.of(new OrderItem("Pongal", 2, new BigDecimal("3.50"))),
+                Topology.MEDIATOR);
+
+        ArgumentCaptor<OrderPlaced> event = ArgumentCaptor.forClass(OrderPlaced.class);
+        verify(amqp).convertAndSend(eq("canteen.mediator"), eq("order-mediator.order-placed"), event.capture());
+        verifyNoMoreInteractions(amqp); // nothing on canteen.events
+
+        assertThat(order.topology()).isEqualTo(Topology.MEDIATOR);
+        assertThat(order.status()).isEqualTo(OrderStatus.PENDING);
+        assertThat(event.getValue().orderId()).isEqualTo(order.id());
+        assertThat(event.getValue().total()).isEqualByComparingTo("7.00");
+        assertThat(order.history()).singleElement()
+                .satisfies(h -> assertThat(h.note()).contains("event mediator"));
+    }
+
+    @Test
+    void mediatedOrderMovesWithTheMediatorsStatusChanges() {
+        Order order = orders.place("Asha", List.of(new OrderItem("Pongal", 2, new BigDecimal("3.50"))),
+                Topology.MEDIATOR);
+
+        assertThat(apply(order.id(), OrderStatus.PAID, "OrderStatusChanged", "o:PAID")).isEqualTo(Outcome.APPLIED);
+        assertThat(apply(order.id(), OrderStatus.READY, "OrderStatusChanged", "o:READY")).isEqualTo(Outcome.APPLIED);
+
+        assertThat(orders.find(order.id()).orElseThrow().history()).extracting(HistoryEntry::event)
+                .containsExactly("OrderPlaced", "OrderStatusChanged", "OrderStatusChanged");
     }
 
     @Test

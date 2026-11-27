@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
@@ -31,13 +32,19 @@ class OrderController {
     /**
      * Place an order. Returns <b>202 Accepted</b>, not 201 Created: the order is stored, but payment and
      * cooking happen later, asynchronously. The client follows the Location header and polls
-     * {@code GET /orders/{id}} until the status changes. That is eventual consistency.
+     * {@code GET /orders/{id}} until the status changes. That is eventual consistency, and it is the
+     * EDA lecture's "fire and forget": the requester does not wait for the processors.
+     *
+     * <p>{@code ?topology=mediator} runs the order through the event mediator instead of the default
+     * broker topology (README, section 3).
      */
     @PostMapping
-    ResponseEntity<Order> place(@RequestBody PlaceOrderRequest request) {
+    ResponseEntity<Order> place(@RequestBody PlaceOrderRequest request,
+                                @RequestParam(defaultValue = "broker") String topology) {
         validate(request);
-        Order order = orders.place(request.customerName(), request.items());
-        URI location = ServletUriComponentsBuilder.fromCurrentRequest()
+        Order order = orders.place(request.customerName(), request.items(), parseTopology(topology));
+        // fromCurrentRequestUri() drops the query string, so the Location is /orders/{id} in both topologies.
+        URI location = ServletUriComponentsBuilder.fromCurrentRequestUri()
                 .path("/{id}").buildAndExpand(order.id()).toUri();
         return ResponseEntity.accepted().location(location).body(order);
     }
@@ -64,6 +71,14 @@ class OrderController {
                     || item.price() == null || item.price().compareTo(BigDecimal.ZERO) < 0) {
                 throw badRequest("each item needs a name, quantity >= 1 and price >= 0");
             }
+        }
+    }
+
+    private static Topology parseTopology(String topology) {
+        try {
+            return Topology.parse(topology);
+        } catch (IllegalArgumentException e) {
+            throw badRequest(e.getMessage());
         }
     }
 

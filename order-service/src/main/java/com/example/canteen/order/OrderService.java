@@ -3,6 +3,7 @@ package com.example.canteen.order;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -18,8 +19,10 @@ import org.springframework.stereotype.Service;
 /**
  * Stores orders and moves them through their life cycle.
  *
- * <p>order-service starts the saga (it publishes OrderPlaced) and then only reacts to events.
- * Nobody calls it to say "this order is paid"; it finds out by listening. That is choreography.
+ * <p>order-service starts the flow (it publishes OrderPlaced) and then only reacts to messages.
+ * Nobody calls it to say "this order is paid"; it finds out by listening. In the broker topology it
+ * listens to the other services' events (choreography). In the mediator topology it listens to the
+ * event mediator's status changes (orchestration).
  */
 @Service
 public class OrderService {
@@ -34,22 +37,45 @@ public class OrderService {
         this.amqp = amqp;
     }
 
+    /** Place an order in the broker topology (the default). */
     public Order place(String customerName, List<OrderItem> items) {
-        Order order = Order.place(customerName, items);
+        return place(customerName, items, Topology.BROKER);
+    }
+
+    /**
+     * Place an order. SEA: a user action that fires ORDER_PLACED. The order starts PENDING.
+     *
+     * <p>The event is the same in both topologies; only where it goes differs:
+     * <ul>
+     *   <li>{@code BROKER}: to the topic exchange {@code canteen.events}, routing key {@code order.placed}.
+     *       Whoever subscribed gets a copy (payment-service, notification-service).</li>
+     *   <li>{@code MEDIATOR}: to the event mediator's event queue, {@code order-mediator.order-placed}
+     *       on the direct exchange {@code canteen.mediator}. Only the mediator gets it.</li>
+     * </ul>
+     */
+    public Order place(String customerName, List<OrderItem> items, Topology topology) {
+        Order order = Order.place(customerName, items, topology);
         OrderPlaced event = OrderPlaced.of(order.id(), customerName,
                 items.stream().map(i -> new OrderPlaced.Item(i.name(), i.quantity(), i.price())).toList(),
                 order.total());
         order = order.withHistory(new HistoryEntry(event.occurredAt(), OrderPlaced.TYPE, event.eventId(),
-                "order received, waiting for payment"));
+                topology == Topology.MEDIATOR
+                        ? "order received, sent to the event mediator"
+                        : "order received, waiting for payment"));
 
         // Save first, then publish. If we published first, PaymentApproved could arrive before the
         // order exists here. But these two steps are not atomic: if the broker is down, the order is
         // saved and the event is lost (the "dual write" problem). The fix is a Transactional Outbox;
         // see the README and docs/LAB.md.
         orders.put(order.id(), order);
-        amqp.convertAndSend(MessagingConfig.EXCHANGE, MessagingConfig.ORDER_PLACED, event);
-        log.info("Order {} placed by {}, total {} -> published {} {}",
-                order.id(), customerName, order.total(), OrderPlaced.TYPE, event.eventId());
+        switch (topology) {
+            case BROKER -> amqp.convertAndSend(MessagingConfig.EXCHANGE, MessagingConfig.ORDER_PLACED, event);
+            case MEDIATOR -> amqp.convertAndSend(MessagingConfig.MEDIATOR_EXCHANGE,
+                    MessagingConfig.MEDIATOR_EVENT_QUEUE, event);
+        }
+        log.info("Order {} placed by {}, total {} -> published {} {} ({} topology)",
+                order.id(), customerName, order.total(), OrderPlaced.TYPE, event.eventId(),
+                topology.name().toLowerCase(Locale.ROOT));
         return order;
     }
 
