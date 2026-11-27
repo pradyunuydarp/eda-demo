@@ -308,11 +308,14 @@ OrderReady was published before the screen's queue existed. Nothing was bound to
 
 ## Step 4: Break it and read the dead-letter queue (15 min)
 
-**4a.** Put a bug in `PickupScreen.onOrderReady`, after the log line:
+**4a.** Put a bug in `PickupScreen.onOrderReady`: replace the line `readyOrders.add(event.orderId());`
+with
 
 ```java
 throw new IllegalStateException("the screen is broken");
 ```
+
+(Replace it, don't add it: Java refuses to compile a line that comes after a `throw`.)
 
 Rebuild and restart the screen:
 
@@ -342,7 +345,7 @@ payload `{"eventId":"bad-1","eventType":"OrderPlaced","total":5.00}`).
 `AmqpRejectAndDontRequeueException`, which skips them (see `doNotRetryMalformedMessages()` in
 `MessagingConfig`). Retries are for problems that might go away; a broken message never gets better.
 
-**4f.** Remove the bug, rebuild, restart. The message is still in the DLQ. Getting it out again is
+**4f.** Put `readyOrders.add(event.orderId());` back, rebuild, restart. The message is still in the DLQ. Getting it out again is
 exercise 5.
 
 ---
