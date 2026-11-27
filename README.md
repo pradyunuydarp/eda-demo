@@ -6,8 +6,9 @@ campus canteen. They never call each other. They only publish and consume **even
 
 It is a teaching boilerplate for a software architecture course that uses Chris Richardson,
 *Microservices Patterns* (Manning, 2018): asynchronous messaging (ch. 3), sagas (ch. 4) and domain
-events (ch. 5). A companion project builds the same canteen with synchronous REST calls, so you can
-compare the two styles.
+events (ch. 5). A companion project,
+[microservices-demo](https://github.com/pradyunuydarp/microservices-demo), builds the same
+canteen with synchronous REST calls, so you can compare the two styles.
 
 What you can see and try here:
 
