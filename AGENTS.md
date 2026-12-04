@@ -2,9 +2,11 @@
 
 A teaching boilerplate: an event-driven campus canteen. Four Spring Boot 4.2 services (Java 21) and an
 event mediator talk only through RabbitMQ. The same order flow runs in two topologies: broker (default,
-choreography) and mediator (`POST /orders?topology=mediator`, orchestration). The docs follow the course's
-EDA lecture and use Richards' vocabulary (event queue, event mediator, event channel, event processor).
-Keep it small and readable; it is read by students.
+choreography) and mediator (`POST /orders?topology=mediator`, orchestration). The course's EDA lecture is
+the primary source: the docs follow its outline and use its terms (event queue, event mediator, event
+channel, event processor, queueProcessor, topic manager); where a book differs, the lecture wins. Richards'
+*Software Architecture Patterns* is the lecture's own reference; Richardson's *Microservices Patterns* is
+only a cross-reference. Keep it small and readable; it is read by students.
 
 ## Layout
 
@@ -20,8 +22,9 @@ Keep it small and readable; it is read by students.
 - `scripts/demo.sh`: the seven lessons with assertions (1-6 broker topology, 7 mediator topology); must
   end with `PASS`.
 - `requests.http`, `README.md`, `docs/LAB.md`, `docs/SLIDES.md` (slide-by-slide map of the EDA lecture),
-  `docs/INSTRUCTOR_NOTES.md`: teaching material. Update them when behaviour changes. Don't name the
-  lecturer and don't copy slide text; refer to slide numbers and titles. Never commit slide files.
+  `docs/INSTRUCTOR_NOTES.md`, `docs/VIDEO.md` (scripts for the two demo videos): teaching material.
+  Update them when behaviour changes. Don't name the lecturer and don't copy slide text; refer to slide
+  numbers and titles. Never commit slide files.
 
 ## Commands
 
@@ -30,7 +33,7 @@ Keep it small and readable; it is read by students.
 ./mvnw -q package -DskipTests        # build the five jars (needed before docker compose build)
 docker compose up -d --build --wait  # start everything
 scripts/demo.sh                      # prove it works end to end (seven lessons)
-docker compose logs order-mediator   # the mediator's step log: grep "[order <id>]"
+docker compose logs order-mediator   # the mediator's step log: grep <id>
 docker compose down -v               # stop and delete broker data
 ```
 

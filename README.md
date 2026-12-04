@@ -5,13 +5,15 @@ campus canteen. They never call each other. They only send and receive **events*
 **RabbitMQ**. The same order flow runs in **two topologies**: the *broker topology* (no coordinator,
 the default) and the *mediator topology* (one central event mediator, `?topology=mediator`).
 
-It is a teaching boilerplate for a software architecture course. The README follows the outline of the
-course's EDA lecture: 1 Introduction, 2 Event modeling, 3 Event handling (3.1 mediator topology,
-3.2 broker topology), then the lessons and a summary. The words come from Mark Richards,
-*Software Architecture Patterns* (O'Reilly): event, event processor, event channel, event queue, event
-mediator, event broker. Where it helps, we cross-reference Chris Richardson, *Microservices Patterns*
-(Manning, 2018): asynchronous messaging (ch. 3), sagas (ch. 4) and domain events (ch. 5).
-[docs/SLIDES.md](docs/SLIDES.md) walks through the lecture slide by slide and says what to show here.
+It is a teaching boilerplate for a software architecture course. The course's EDA lecture is the
+primary source. The README follows its outline: 1 Introduction, 2 Event modeling, 3 Event handling
+(3.1 mediator topology, 3.2 broker topology), then the lessons and a summary. It uses the lecture's
+words: event, event processor, event channel, event queue, event mediator, event broker. Where a book
+names something differently, the lecture's word wins. The lecture's own reference is Mark Richards,
+*Software Architecture Patterns* (O'Reilly). Where it helps, we cross-reference Chris Richardson,
+*Microservices Patterns* (Manning, 2018): asynchronous messaging (ch. 3), sagas (ch. 4) and domain
+events (ch. 5). [docs/SLIDES.md](docs/SLIDES.md) walks through the lecture slide by slide and says what
+to show here.
 
 A companion project, [microservices-demo](https://github.com/pradyunuydarp/microservices-demo), builds
 the same canteen with synchronous REST calls, so you can compare the two styles.
@@ -624,6 +626,7 @@ The two models and the two implementation approaches combine:
 ├── requests.http            HTTP requests to try by hand
 ├── docs/LAB.md              hands-on lab for class, with exercises
 ├── docs/SLIDES.md           the EDA lecture, slide by slide, mapped to this repo
+├── docs/VIDEO.md            scripts for the two demo videos
 ├── docs/INSTRUCTOR_NOTES.md answer sketches for the lab's open questions
 ├── order-service/           HTTP API, starts the flow, tracks order status
 ├── payment-service/         card limit rule, idempotent consumer
@@ -775,10 +778,12 @@ Testcontainers 2.0.
 
 ## References
 
+- The course's EDA lecture: the primary source. Its outline and its words are used throughout;
+  [docs/SLIDES.md](docs/SLIDES.md) maps it slide by slide.
 - Mark Richards, *Software Architecture Patterns* (O'Reilly, 2015), chapter 2, "Event-Driven
-  Architecture": mediator and broker topologies. The EDA lecture's vocabulary comes from here.
-- Chris Richardson, *Microservices Patterns* (Manning, 2018): ch. 3 (messaging), ch. 4 (sagas),
-  ch. 5 (domain events).
+  Architecture": the lecture's own reference for the mediator and broker topologies.
+- Chris Richardson, *Microservices Patterns* (Manning, 2018), a cross-reference: ch. 3 (messaging),
+  ch. 4 (sagas), ch. 5 (domain events).
 - Gregor Hohpe and Bobby Woolf, *Enterprise Integration Patterns* (Addison-Wesley, 2003): point-to-point
   channel, publish-subscribe channel, return address, dead letter channel.
 - RabbitMQ tutorials, <https://www.rabbitmq.com/tutorials>: work queues, publish/subscribe, routing,
